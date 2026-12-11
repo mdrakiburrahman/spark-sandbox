@@ -1,5 +1,5 @@
 module "github_runner" {
-  source = "git::https://github.com/KangarooKube/terraform-infrastructure-modules.git//modules/github-runner/azure-vmss?ref=02e981ebdfa3367a056d4245443f227fc06d71c0"
+  source = "git::https://github.com/KangarooKube/terraform-infrastructure-modules.git//modules/github-runner/azure-vmss?ref=eefd0017623b1126694a573b9ee3cc41654e64c7"
 
   resource_group_name = var.resource_group_name
   location            = var.location
@@ -10,9 +10,12 @@ module "github_runner" {
   runner_labels       = ["spark-sandbox-azure"]
   instance_sku        = var.instance_sku
   instance_count      = var.instance_count
+  upgrade_mode        = "Manual"
+  runner_version      = "2.331.0"
+  job_cleanup_enabled = false
   tags = {
     project = "spark-sandbox"
     purpose = "github-actions-runner"
-    managed = "terraform"
+    managed = module.github_runner.spark_sandbox_managed_tag
   }
 }

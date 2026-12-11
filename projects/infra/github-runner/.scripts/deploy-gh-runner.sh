@@ -3,7 +3,7 @@
 # deploy-gh-runner.sh — Wraps `terraform init/apply/destroy/plan` for the
 # Azure self-hosted runner stack at projects/infra/github-runner/terraform/.
 #
-# Reads projects/infra/github-runner/.env for:
+# Reads the synced repository-root .env (or the legacy runner .env) for:
 #   GH_REPO
 #   TF_RESOURCE_GROUP, TF_SUBSCRIPTION_ID
 #   TF_STATE_STORAGE_ACCOUNT_NAME, TF_STATE_STORAGE_ACCOUNT_CONTAINER,
@@ -26,15 +26,20 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 PROJECT_ROOT="$(cd -- "$SCRIPT_DIR/.." &>/dev/null && pwd)"
 
-if [[ ! -f "$PROJECT_ROOT/.env" ]]; then
-  echo "ERROR: .env not found at $PROJECT_ROOT/.env" >&2
-  echo "Copy .env.example to .env and fill in the values." >&2
+REPO_ROOT="$(cd -- "$PROJECT_ROOT/../../.." && pwd)"
+if [[ -f "$REPO_ROOT/.env" ]]; then
+  ENV_FILE="$REPO_ROOT/.env"
+elif [[ -f "$PROJECT_ROOT/.env" ]]; then
+  ENV_FILE="$PROJECT_ROOT/.env"
+else
+  echo "ERROR: missing repository-root .env or legacy runner .env" >&2
   exit 1
 fi
+echo "Runner configuration: $ENV_FILE"
 
 set -a
 # shellcheck disable=SC1090
-source "$PROJECT_ROOT/.env"
+source <(sed 's/\r$//' "$ENV_FILE")
 set +a
 
 ACTION="${1:-apply}"
@@ -107,6 +112,7 @@ STATE_KEY="github-runner-spark-sandbox.tfstate"
 
 echo "=== terraform get -update ==="
 terraform -chdir="$TF_DIR" get -update
+"$TF_DIR/install-module-overrides.sh"
 
 echo "=== terraform init (backend: $TF_STATE_STORAGE_ACCOUNT_NAME / $TF_STATE_STORAGE_ACCOUNT_CONTAINER / $STATE_KEY) ==="
 terraform -chdir="$TF_DIR" init -reconfigure \

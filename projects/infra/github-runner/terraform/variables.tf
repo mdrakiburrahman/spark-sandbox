@@ -11,7 +11,7 @@ variable "resource_group_name" {
 variable "location" {
   type        = string
   description = "Azure region"
-  default     = "canadacentral"
+  default     = "canadaeast"
 }
 
 variable "github_repo" {
@@ -40,5 +40,5 @@ variable "instance_sku" {
 variable "instance_count" {
   type        = number
   description = "Number of VMSS instances (not autoscaled)"
-  default     = 2
+  default     = 1
 }
