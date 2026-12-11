@@ -1,5 +1,26 @@
 # Contributing
 
+## Managed Windows devboxes
+
+Run these commands from the Windows checkout with Go Task, WSL2 and an initialized
+Ubuntu-24.04 distro. Use the bootstrapper for GitHub sign-in, listener setup and
+private file sync. Do not run the legacy machine-reset scripts on a managed box.
+
+```powershell
+task --taskfile contrib/bootstrap-dev-env.yaml
+task --taskfile contrib/bootstrap-dev-env.yaml up
+```
+
+The default (Full) task installs missing WSL tools, clones the selected Windows
+branch into `/workspaces/spark-sandbox` or fast-forwards a clean checkout, then
+starts the pinned devcontainer. `up` starts that same workspace without fetching,
+switching branches or installing host tools. Neither task unregisters a distro,
+removes containers, or copies the synced root `.env`.
+
+The runner deployment wrapper reads the synced repository-root `.env` first.
+Only when that file is absent does it use `projects/infra/github-runner/.env`.
+It prints the selected path, never the values.
+
 ## How to use, on a Windows machine by installing WSL
 
 1. Windows pre-reqs
@@ -64,3 +85,21 @@
    curl -fsSL https://gh.io/copilot-install | bash
    $HOME/.local/bin/copilot --yolo
    ```
+
+## Existing Linux runner servicing
+
+The runner VMSS uses Manual model upgrades. The provider does not roll instances
+or reimage on a manual upgrade. After `terraform init` in the runner Terraform
+root, run `./install-module-overrides.sh` before planning (the deployment wrapper
+installs these overrides automatically). The guard rejects a missing or stale
+policy override. The pinned module still owns cloud-init; the model keeps the
+existing registration settings and does not enable new job-cleanup hooks.
+
+For this existing pool, **do not use the provisioning `apply` target**: it mints
+a new registration token. A servicing plan must use the existing state, registration
+input and SSH public key, refresh Azure state, and change only VMSS `custom_data`
+in place. Never apply a replacement plan to migrate upgrade mode. Azure Policy
+owns the monitoring identity/extensions and tags, NRMS rules and subnet association,
+and the Bastion exemption tags; independently compare the complete live model before
+and after deployment. A model change does not install updates on the existing guest:
+service it separately only after confirming that the original runner is idle.

@@ -17,6 +17,11 @@ provider "azurerm" {
   subscription_id = var.subscription_id
 
   features {
+    virtual_machine_scale_set {
+      roll_instances_when_required = false
+      reimage_on_manual_upgrade    = false
+    }
+
     resource_group {
       prevent_deletion_if_contains_resources = false
     }
