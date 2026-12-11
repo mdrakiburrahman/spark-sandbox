@@ -8,6 +8,7 @@ node_modules/
 .temp/*
 
 # Infra secrets
+/.env
 projects/infra/github-runner/.env
 *.log
 .fabric/*

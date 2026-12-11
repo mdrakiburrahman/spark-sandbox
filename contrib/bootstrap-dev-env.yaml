@@ -1,0 +1,69 @@
+version: '3'
+
+dir: '{{.TASKFILE_DIR}}/..'
+
+tasks:
+  default:
+    desc: Prepare the selected Windows branch in WSL and start its devcontainer
+    platforms: [windows]
+    env:
+      BRANCH:
+        sh: git branch --show-current
+      REVISION:
+        sh: git rev-parse HEAD
+    cmds:
+      - |
+        wsl.exe -d Ubuntu-24.04 --exec bash -se <<'PREPARE'
+        set -uo pipefail
+        packages=()
+        for entry in git:git docker:docker.io node:nodejs npm:npm npx:npm; do
+          command -v "${entry%:*}" >/dev/null || packages+=("${entry#*:}")
+        done
+        if ((${#packages[@]})); then
+          sudo -n apt-get update -q
+          sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
+        fi
+        if ! docker info >/dev/null 2>&1; then
+          sudo -n systemctl start docker
+          sudo -n usermod -aG docker "$(id -un)"
+        fi
+        if ! npx --no-install devcontainer --version >/dev/null 2>&1; then
+          sudo -n npm install --global --no-audit --no-fund @devcontainers/cli@0.92.0
+        fi
+        if [ ! -e /workspaces/spark-sandbox ]; then
+          sudo -n install -d -o "$(id -u)" -g "$(id -g)" /workspaces/spark-sandbox
+        fi
+        PREPARE
+      - |
+        wsl.exe -d Ubuntu-24.04 --exec bash -se -- "$BRANCH" "$REVISION" <<'CHECKOUT'
+        set -uo pipefail
+        branch=$1; revision=$2; repo=/workspaces/spark-sandbox
+        url=https://github.com/mdrakiburrahman/spark-sandbox.git
+        git check-ref-format --branch "$branch" >/dev/null
+        if [ ! -d "$repo/.git" ]; then
+          GIT_TERMINAL_PROMPT=0 git clone --branch "$branch" "$url" "$repo"
+        else
+          cd "$repo"
+          test "$(git remote get-url origin)" = "$url" || { echo 'Unexpected workspace origin' >&2; exit 1; }
+          test -z "$(git status --porcelain)" || { echo 'Full requires a clean checkout; use up to keep local work' >&2; exit 1; }
+          git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch"
+          git switch "$branch"
+          git merge --ff-only "refs/remotes/origin/$branch"
+        fi
+        test "$(git -C "$repo" rev-parse HEAD)" = "$revision" || { echo 'WSL HEAD differs from the Windows checkout' >&2; exit 1; }
+        CHECKOUT
+      - task: up
+
+  up:
+    desc: Start the existing WSL checkout without changing its branch or local work
+    platforms: [windows]
+    cmds:
+      - |
+        wsl.exe -d Ubuntu-24.04 --cd /workspaces/spark-sandbox --exec bash -se <<'START'
+        set -uo pipefail
+        test "$(git remote get-url origin)" = 'https://github.com/mdrakiburrahman/spark-sandbox.git' || { echo 'Unexpected workspace origin' >&2; exit 1; }
+        test -f .devcontainer/devcontainer.json
+        docker info >/dev/null
+        mkdir -p -m 700 "$HOME/.azure"
+        npx --no-install devcontainer up --workspace-folder "$PWD" --config "$PWD/.devcontainer/devcontainer.json"
+        START

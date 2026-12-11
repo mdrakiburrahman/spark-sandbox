@@ -1,5 +1,22 @@
 # Contributing
 
+## Managed Windows devboxes
+
+Run these commands from the Windows checkout with Go Task, WSL2 and an initialized
+Ubuntu-24.04 distro. Use the bootstrapper for GitHub sign-in, listener setup and
+private file sync. Do not run the legacy machine-reset scripts on a managed box.
+
+```powershell
+task --taskfile contrib/bootstrap-dev-env.yaml
+task --taskfile contrib/bootstrap-dev-env.yaml up
+```
+
+The default (Full) task installs missing WSL tools, clones the selected Windows
+branch into `/workspaces/spark-sandbox` or fast-forwards a clean checkout, then
+starts the pinned devcontainer. `up` starts that same workspace without fetching,
+switching branches or installing host tools. Neither task unregisters a distro,
+removes containers, or copies the synced root `.env`.
+
 ## How to use, on a Windows machine by installing WSL
 
 1. Windows pre-reqs

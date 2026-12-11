@@ -7,6 +7,7 @@
         "--cap-add=SYS_ADMIN",
         "--device=/dev/fuse",
         "--security-opt=apparmor:unconfined",
+        "--security-opt=seccomp=unconfined",
         "--add-host=host.docker.internal:host-gateway",
         "--pids-limit=-1"
     ],
