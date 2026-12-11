@@ -65,5 +65,8 @@ tasks:
         test -f .devcontainer/devcontainer.json
         docker info >/dev/null
         mkdir -p -m 700 "$HOME/.azure"
-        npx --no-install devcontainer up --workspace-folder "$PWD" --config "$PWD/.devcontainer/devcontainer.json"
+        config="$PWD/.devcontainer/devcontainer.json"
+        npx --no-install devcontainer up --workspace-folder "$PWD" --config "$config" \
+          --id-label "devcontainer.local_folder=$(wslpath -w "$PWD")" \
+          --id-label "devcontainer.config_file=$config"
         START
