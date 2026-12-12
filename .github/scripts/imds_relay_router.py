@@ -4,6 +4,7 @@
 import base64
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import threading
@@ -13,6 +14,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 LISTEN_PORT = int(os.environ.get("IMDS_ROUTER_PORT", "8080"))
+RELAY_TEMPORARY_SAS_URL = os.environ.get("IMDS_RELAY_TEMPORARY_SAS_URL", "")
 RELAY_URL = os.environ.get("IMDS_RELAY_URL", "")
 RELAY_SENDER_KEY = os.environ.get("IMDS_RELAY_SENDER_KEY", "")
 RELAY_KEY_NAME = os.environ.get("IMDS_RELAY_KEY_NAME", "Send")
@@ -33,6 +35,38 @@ def _generate_sas_token(uri: str, key: str, key_name: str, expiry_seconds: int =
     sig = hmac.new(key.encode(), sts.encode(), hashlib.sha256).digest()
     sig_b64 = urllib.parse.quote(base64.b64encode(sig).decode(), safe="")
     return f"SharedAccessSignature sr={urllib.parse.quote(uri, safe='')}&sig={sig_b64}&se={expiry}&skn={key_name}"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_RELAY = urllib.request.build_opener(NoRedirect)
+
+
+def _relay_request(resource, client_id):
+    params = {"resource": resource}
+    if client_id:
+        params["client_id"] = client_id
+    query = urllib.parse.urlencode(params)
+    if RELAY_TEMPORARY_SAS_URL:
+        url = urllib.parse.urlsplit(RELAY_TEMPORARY_SAS_URL)
+        fields = urllib.parse.parse_qs(url.query, keep_blank_values=True)
+        tokens = fields.get("sb-hc-token", [])
+        if (url.scheme != "https" or not url.hostname or url.username is not None or url.fragment
+                or len(tokens) != 1 or not tokens[0] or {"resource", "client_id"} & fields.keys()):
+            raise ValueError("Invalid temporary relay URL")
+        path = url.path.rstrip("/")
+        if not path.endswith("/token"):
+            path += "/token"
+        # The sender query is already signed and escaped. Append, never re-encode it.
+        return urllib.request.Request(url._replace(path=path, query=f"{url.query}&{query}").geturl())
+
+    if os.environ.get("GITHUB_ACTIONS") == "true" or not (RELAY_URL and RELAY_SENDER_KEY):
+        raise ValueError("Missing relay configuration")
+    sas = _generate_sas_token(_relay_sas_uri(RELAY_URL), RELAY_SENDER_KEY, RELAY_KEY_NAME)
+    return urllib.request.Request(f"{RELAY_URL}?{query}", headers={"ServiceBusAuthorization": sas})
 
 
 class TokenCache:
@@ -79,7 +113,8 @@ _CACHE = TokenCache(TOKEN_EXPIRY_SKEW_SEC)
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        print(f"[imds-router] {fmt % args}", flush=True)
+        # BaseHTTPRequestHandler includes the raw request target in its access log.
+        pass
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -93,51 +128,44 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "Not found"})
 
     def _handle_token(self, parsed):
-        if self.headers.get("X-IDENTITY-HEADER", "") != IDENTITY_HEADER_VALUE:
+        if not IDENTITY_HEADER_VALUE or not hmac.compare_digest(self.headers.get("X-IDENTITY-HEADER", "").encode(), IDENTITY_HEADER_VALUE.encode()):
             return self._json(403, {"error": "Invalid X-IDENTITY-HEADER"})
 
         qs = urllib.parse.parse_qs(parsed.query)
         resource = qs.get("resource", ["https://management.azure.com/"])[0]
 
-        if not RELAY_URL or not RELAY_SENDER_KEY:
-            return self._json(500, {"error": "IMDS_RELAY_URL or IMDS_RELAY_SENDER_KEY not set"})
-
-        relay_uri = f"{RELAY_URL}?resource={urllib.parse.quote_plus(resource)}"
         client_id = qs.get("client_id", [None])[0]
-        if client_id:
-            relay_uri += f"&client_id={urllib.parse.quote_plus(client_id)}"
-
-        cache_key = resource if not client_id else f"{resource}|client_id={client_id}"
+        cache_key = (resource, client_id)
         cached = _CACHE.get(cache_key)
         if cached:
-            self.log_message("Cache hit: %s (expires_on=%s)", cache_key, cached["expires_on"])
             return self._json(200, {"access_token": cached["access_token"], "expires_on": str(cached["expires_on"]), "resource": resource, "token_type": "Bearer"})
 
         last_error = "unknown error"
         for attempt in range(1, TOKEN_MAX_ATTEMPTS + 1):
             try:
-                sas = _generate_sas_token(_relay_sas_uri(RELAY_URL), RELAY_SENDER_KEY, RELAY_KEY_NAME)
-                req = urllib.request.Request(relay_uri, headers={"ServiceBusAuthorization": sas})
-                with urllib.request.urlopen(req, timeout=30) as resp:
+                req = _relay_request(resource, client_id)
+                with _RELAY.open(req, timeout=30) as resp:
                     body = json.loads(resp.read().decode())
-                access_token = body.get("access_token", "")
-                if access_token:
+                access_token = body.get("access_token") if isinstance(body, dict) else None
+                if isinstance(access_token, str) and access_token:
                     expires_on = _parse_expires_on(body.get("expires_on"))
                     if expires_on is not None:
                         _CACHE.set(cache_key, {"access_token": access_token, "expires_on": expires_on})
                     return self._json(200, {"access_token": access_token, "expires_on": str(body.get("expires_on", "")), "resource": resource, "token_type": "Bearer"})
                 last_error = "relay returned empty access_token"
             except urllib.error.HTTPError as e:
-                detail = e.read().decode() if e.fp else ""
-                last_error = f"Relay {e.code}: {detail[:200]}"
-            except Exception as e:
-                last_error = str(e)
+                e.close()
+                last_error = f"Relay HTTP {e.code}"
+                if 300 <= e.code < 500 and e.code != 429:
+                    break
+            except (OSError, ValueError, http.client.HTTPException):
+                last_error = "Invalid relay configuration, connection or response"
 
-            self.log_message("Token attempt %d/%d failed: %s", attempt, TOKEN_MAX_ATTEMPTS, last_error)
             if attempt < TOKEN_MAX_ATTEMPTS:
                 time.sleep(min(2**attempt, 10))
 
-        self._json(502, {"error": "Relay token request failed", "detail": last_error[:500]})
+        print(f"[imds-router] Token request failed: {last_error}", flush=True)
+        self._json(502, {"error": "Relay token request failed", "detail": last_error})
 
     def _json(self, status: int, body: dict):
         payload = json.dumps(body).encode()
@@ -149,6 +177,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = HTTPServer(("0.0.0.0", LISTEN_PORT), Handler)
-    print(f"[imds-router] Listening on 0.0.0.0:{LISTEN_PORT}", flush=True)
+    try:
+        _relay_request("https://management.azure.com/", None)
+    except ValueError:
+        raise SystemExit("Missing or invalid relay configuration") from None
+    server = HTTPServer(("127.0.0.1", LISTEN_PORT), Handler)
+    print(f"[imds-router] Listening on 127.0.0.1:{LISTEN_PORT}", flush=True)
     server.serve_forever()

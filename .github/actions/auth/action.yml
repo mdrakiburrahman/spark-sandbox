@@ -3,11 +3,8 @@ description: >-
   Shared CI bootstrap: starts the IMDS relay router.
 
 inputs:
-  imds-relay-url:
-    description: "Azure Relay URL for the IMDS relay router (secrets.IMDS_RELAY_URL)."
-    required: true
-  imds-relay-sender-key:
-    description: "Azure Relay sender key for the IMDS relay router (secrets.IMDS_RELAY_SENDER_KEY)."
+  imds-relay-temporary-sas-url:
+    description: "Temporary signed HTTPS sender URL for the IMDS relay."
     required: true
 
 runs:
@@ -16,16 +13,22 @@ runs:
     - name: "🔐 Start IMDS Relay Router"
       shell: bash
       env:
-        IMDS_RELAY_URL: ${{ inputs.imds-relay-url }}
-        IMDS_RELAY_SENDER_KEY: ${{ inputs.imds-relay-sender-key }}
+        IMDS_RELAY_TEMPORARY_SAS_URL: ${{ inputs.imds-relay-temporary-sas-url }}
       run: |
         set -euo pipefail
+        : "${IMDS_RELAY_TEMPORARY_SAS_URL:?Missing temporary relay URL}"
+        umask 077
+        export IDENTITY_HEADER="$(openssl rand -hex 32)"
+        echo "::add-mask::$IDENTITY_HEADER"
+        echo "IDENTITY_HEADER=$IDENTITY_HEADER" >> "$GITHUB_ENV"
+        echo "AZURE_CONFIG_DIR=$(mktemp -d "$RUNNER_TEMP/az.XXXXXXXX")" >> "$GITHUB_ENV"
         export IMDS_SUBSCRIPTION_ID="$UAMI_SUBSCRIPTION"
-        nohup python3 .github/scripts/imds_relay_router.py > /tmp/imds-router.log 2>&1 &
-        echo "IMDS_ROUTER_PID=$!" >> "$GITHUB_ENV"
+        nohup python3 .github/scripts/imds_relay_router.py > "$RUNNER_TEMP/imds-router.log" 2>&1 &
+        pid=$!
         for i in $(seq 1 10); do
-          curl -sf http://localhost:${IMDS_ROUTER_PORT}/healthz > /dev/null 2>&1 && break
-          [ "$i" -eq 10 ] && { cat /tmp/imds-router.log; exit 1; }
+          kill -0 "$pid"
+          curl -fsS "http://127.0.0.1:${IMDS_ROUTER_PORT}/healthz" > /dev/null 2>&1 && break
+          [ "$i" -eq 10 ] && { echo "Relay did not start" >&2; exit 1; }
           sleep 1
         done
 
@@ -46,8 +49,9 @@ runs:
           fi
           sleep 1
         done
-        echo "az login still failing; final attempt (errors shown):" >&2
-        az login --identity --client-id "$UAMI_CLIENT_ID"
+        cat "$RUNNER_TEMP/imds-router.log" >&2
+        echo "Managed identity login failed" >&2
+        exit 1
 
     - name: "🔒 Configure container permissions and PATH"
       shell: bash

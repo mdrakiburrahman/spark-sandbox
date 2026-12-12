@@ -47,4 +47,8 @@ The `deploy` target chains 10 operations in order: `dryRun` → `deployFabricCap
 
 Workspace items in `template/sandbox/` are deployed via [`fabric-cicd`](https://github.com/microsoft/fabric-cicd) with per-environment parameterization. Environment configs live in `config/workspace/deployment/`.
 
+GCI and Deploy Fabric use the GitHub secret `IMDS_RELAY_TEMPORARY_SAS_URL`: the full temporary HTTPS Azure Relay sender URL, including its signed query. Rotate it before expiry. The job starts a loopback-only router with a per-job identity header; an invalid, missing, or expired URL fails authentication without trying another credential. Outside Actions, the router still supports an explicit `IMDS_RELAY_URL` and `IMDS_RELAY_SENDER_KEY` when no temporary URL is supplied.
+
+Deploy Fabric resolves the configured dev workspace name to the expected GUID before publishing. After publishing, it disables and reads back the Execute schedules on `ad_hoc_etl`, `demo_etl`, and `maintenance` (manual execution remains available), then compares the built dbt bundle's SHA-256 with the file read through the workspace's OneLake shortcut.
+
 > **Note:** Has upstream `nx` dependencies on `spark-scala:build`, `spark-scala:refresh-az-login`, and `spark-dbt:package`.

@@ -84,7 +84,7 @@
       "executor": "nx:run-commands",
       "options": {
         "cwd": "projects/fabric",
-        "commands": [".scripts/get-azcopy.sh ${HOME}/.azure/bin"],
+        "commands": [".scripts/get-azcopy.sh \"${AZURE_CONFIG_DIR:-${HOME}/.azure}/bin\""],
         "parallel": false
       }
     }
