@@ -59,5 +59,9 @@ try:
     asyncio.run(deploy())
 except Exception as exc:
     # Upstream exceptions may include command arguments, response bodies or SAS URLs.
-    raise SystemExit(f"Fabric deployment failed ({type(exc).__name__})") from None
+    markers = ("Failed to generate SAS token", "No output from blob upload", "EndOfJob message not found",
+               "Blob upload failed at", "AuthorizationPermissionMismatch", "AuthorizationFailure",
+               "AuthenticationFailed", "Forbidden", "ResourceNotFound")
+    details = ", ".join(marker for marker in markers if marker in str(exc))
+    raise SystemExit(f"Fabric deployment failed ({details or type(exc).__name__})") from None
 PY

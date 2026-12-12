@@ -19,11 +19,16 @@ if [[ $# -ne 1 ]]; then
     exit 1
 fi
 
-dest_dir=$(realpath $1)
-mkdir -p $dest_dir
+mkdir -p "$1"
+dest_dir=$(realpath "$1")
 
 if [[ -f "$dest_dir/azcopy" ]]; then
     echo "Found azcopy at: $dest_dir/azcopy"
+    exit 0
+fi
+
+if [[ -x "$HOME/.azure/bin/azcopy" ]]; then
+    install -m 755 "$HOME/.azure/bin/azcopy" "$dest_dir/azcopy"
     exit 0
 fi
 
@@ -38,6 +43,6 @@ tar -xf azcopy.tar.gz
 azcopy=$(find . -name azcopy -executable -type f | head -n 1)
 
 echo "Installing: $azcopy -> $dest_dir"
-mv $azcopy $dest_dir
+mv "$azcopy" "$dest_dir"
 
 popd >/dev/null
