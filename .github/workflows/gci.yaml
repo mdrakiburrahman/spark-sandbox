@@ -13,7 +13,6 @@ env:
   IMDS_ROUTER_PORT: "8080"
   IMDS_METADATA_ENDPOINT: "http://localhost:8080/metadata/instance?api-version=2025-04-07"
   IDENTITY_ENDPOINT: "http://localhost:8080/metadata/identity/oauth2/token"
-  IDENTITY_HEADER: "local-dev-secret"
   UAMI_CLIENT_ID: "00000000-0000-0000-0000-000000000000"
   UAMI_SUBSCRIPTION: "00000000-0000-0000-0000-000000000000"
 
@@ -37,10 +36,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      - run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
+
       - uses: ./.github/actions/auth
         with:
-          imds-relay-url: ${{ secrets.IMDS_RELAY_URL }}
-          imds-relay-sender-key: ${{ secrets.IMDS_RELAY_SENDER_KEY }}
+          imds-relay-temporary-sas-url: ${{ secrets.IMDS_RELAY_TEMPORARY_SAS_URL }}
 
       - name: "🧹 Clean Projects"
         run: npx nx run-many -t clean --all --parallel=3 --output-style=stream
